@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   generate-prompt:
@@ -16,16 +17,21 @@ jobs:
           python-version: "3.x"
       - name: Generate prompt from README
         run: python .github/scripts/generate_ai_blog_prompt.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ai-blog-prompt
-          path: ai-blog-prompt.md
-          if-no-files-found: error
-          retention-days: 7
-      - name: Show next steps
+      - name: Create issue containing the prompt
+        id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          issue_url="$(gh issue create \
+            --title "[AI Prompt] Olah README - run #${GITHUB_RUN_NUMBER}" \
+            --body-file ai-blog-prompt.md)"
+          echo "url=$issue_url" >> "$GITHUB_OUTPUT"
+      - name: Show prompt issue
         run: |
           {
-            echo "## AI blog prompt is ready"
+            echo "## Prompt siap disalin"
             echo
-            echo "Download the \`ai-blog-prompt\` artifact, send its contents to an AI with web research access, then open an issue using the **AI Blog Result** form and paste the returned JSON."
+            echo "Prompt dibuat sebagai issue: ${{ steps.issue.outputs.url }}"
+            echo
+            echo "Salin prompt dari issue, berikan ke AI eksternal, lalu kirim JSON hasilnya melalui formulir **AI Blog Result**."
           } >> "$GITHUB_STEP_SUMMARY"
