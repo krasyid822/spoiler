@@ -1,2 +1,1 @@
-# spoiler
-Berisi postingan mengenai hasil pemikiran Penulis tentang sesuatu
+- Apakah berguna tidak bergunanya sesuatu itu dirisendiri yang menilai..?
