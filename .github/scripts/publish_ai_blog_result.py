@@ -11,7 +11,6 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[2]
 README_PATH = ROOT / "README.md"
 POSTS_PATH = ROOT / "_posts"
-MINIMUM_README_WORDS = 120
 MINIMUM_ARTICLE_WORDS = 250
 MAXIMUM_ARTICLE_WORDS = 10000
 REQUIRED_FIELDS = {"title", "description", "categories", "tags", "content", "sources"}
@@ -138,13 +137,10 @@ def validate_categories(values, field, required):
     return values
 
 
-def validate_sources(sources, readme_is_short):
+def validate_sources(sources):
     if not isinstance(sources, list) or len(sources) > 20:
         raise ValidationError("'sources' must be an array with no more than 20 items.")
-    if readme_is_short and len(sources) < 2:
-        raise ValidationError("README data is short; include at least two researched sources.")
 
-    domains = set()
     normalized = []
     for source in sources:
         if not isinstance(source, dict) or set(source) != {"title", "url"}:
@@ -168,10 +164,7 @@ def validate_sources(sources, readme_is_short):
             or any(char in url for char in "<>")
         ):
             raise ValidationError("Each source URL must be a valid HTTPS URL.")
-        domains.add(parsed.hostname.lower())
         normalized.append((title.strip(), url))
-    if readme_is_short and len(domains) < 2:
-        raise ValidationError("Use sources from at least two different domains for short README data.")
     return normalized
 
 
@@ -233,7 +226,7 @@ def validate_payload(payload, readme, posts_path=POSTS_PATH):
         if resolution == "skip" and item in content:
             raise ValidationError("Skipped duplicate items must not appear in the generated article.")
 
-    sources = validate_sources(payload["sources"], word_count(readme) < MINIMUM_README_WORDS)
+    sources = validate_sources(payload["sources"])
     if sources and any(
         not re.search(rf"(?<!\w)\[{index}\](?!\w)", content)
         for index in range(1, len(sources) + 1)

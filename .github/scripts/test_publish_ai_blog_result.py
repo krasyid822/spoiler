@@ -79,12 +79,12 @@ class PublishResultTests(unittest.TestCase):
         with self.assertRaisesRegex(publisher.ValidationError, "lowercase letters"):
             validate(payload, "long " * 200 + "\n- item to process")
 
-    def test_requires_research_sources_for_short_readme(self):
+    def test_runner_does_not_enforce_prompt_research_for_short_readme(self):
         payload = valid_payload()
-        payload["sources"] = payload["sources"][:1]
+        payload["sources"] = []
         payload["source_items"] = ["raw notes"]
-        with self.assertRaisesRegex(publisher.ValidationError, "at least two researched sources"):
-            validate(payload, "- raw notes")
+        article = validate(payload, "- raw notes")
+        self.assertEqual(article["sources"], [])
 
     def test_requires_citations_for_every_source(self):
         payload = valid_payload()
