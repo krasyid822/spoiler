@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Generate the prompt with the **Generate AI blog prompt** workflow first. Paste the AI's complete JSON response below without changing its required fields.
+        Open the issue created by the **Generate AI blog prompt** workflow and copy its prompt to an external AI. After the AI completes any requested clarification questions, paste its complete final JSON response below without changing the required fields.
   - type: textarea
     id: ai_result
     attributes:
