@@ -1,1 +1,2 @@
 - Apakah berguna tidak bergunanya sesuatu itu dirisendiri yang menilai..?
+- Bagaimana quran menjelaskan bahwa cinta itu bukan sesuatu yang abstrak..?
