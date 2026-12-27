@@ -1,0 +1,31 @@
+name: Generate AI blog prompt
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate-prompt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Generate prompt from README
+        run: python .github/scripts/generate_ai_blog_prompt.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-blog-prompt
+          path: ai-blog-prompt.md
+          if-no-files-found: error
+          retention-days: 7
+      - name: Show next steps
+        run: |
+          {
+            echo "## AI blog prompt is ready"
+            echo
+            echo "Download the \`ai-blog-prompt\` artifact, send its contents to an AI with web research access, then open an issue using the **AI Blog Result** form and paste the returned JSON."
+          } >> "$GITHUB_STEP_SUMMARY"

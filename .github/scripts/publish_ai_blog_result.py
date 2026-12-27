@@ -1,0 +1,329 @@
+import json
+import os
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+import unicodedata
+from urllib.parse import urlparse
+
+
+ROOT = Path(__file__).resolve().parents[2]
+README_PATH = ROOT / "README.md"
+POSTS_PATH = ROOT / "_posts"
+MINIMUM_README_WORDS = 120
+MINIMUM_ARTICLE_WORDS = 250
+MAXIMUM_ARTICLE_WORDS = 10000
+REQUIRED_FIELDS = {"title", "description", "categories", "tags", "content", "sources"}
+CATEGORY_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SECTION_PATTERN = re.compile(r"(?ms)^### Hasil AI \(JSON\)\s*\n(.*?)(?=^### |\Z)")
+LIST_ITEM_PATTERN = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*?)\s*$")
+
+
+class ValidationError(ValueError):
+    pass
+
+
+def word_count(text):
+    return len(re.findall(r"\b[\w'-]+\b", text, flags=re.UNICODE))
+
+
+def readme_items(readme):
+    return [
+        match.group(1).strip()
+        for line in readme.splitlines()
+        if (match := LIST_ITEM_PATTERN.match(line)) and match.group(1).strip()
+    ]
+
+
+def published_source_items(posts_path=POSTS_PATH):
+    items = set()
+    if not posts_path.exists():
+        return items
+    for post_path in posts_path.glob("*.md"):
+        text = post_path.read_text(encoding="utf-8")
+        front_matter = re.match(r"\A---\n(.*?)\n---(?:\n|\Z)", text, flags=re.DOTALL)
+        if front_matter:
+            source_block = re.search(
+                r"(?ms)^source_items:\s*\n((?:[ \t]+-[^\n]*\n?)*)",
+                front_matter.group(1),
+            )
+            if source_block:
+                for line in source_block.group(1).splitlines():
+                    value = re.fullmatch(r'\s+-\s+("(?:[^"\\]|\\.)*")', line)
+                    if value:
+                        items.add(json.loads(value.group(1)))
+    return items
+
+
+def find_duplicate_items(readme, posts_path=POSTS_PATH):
+    items = readme_items(readme)
+    counts = Counter(items)
+    previously_published = published_source_items(posts_path)
+    post_texts = (
+        [post.read_text(encoding="utf-8") for post in posts_path.glob("*.md")]
+        if posts_path.exists()
+        else []
+    )
+    already_processed = {
+        item
+        for item in dict.fromkeys(items)
+        if item in previously_published
+        or any(
+            item == line.strip()
+            for text in post_texts
+            for line in text.splitlines()
+        )
+    }
+    return [
+        {
+            "item": item,
+            "occurrences": counts[item],
+            "previously_processed": item in already_processed,
+        }
+        for item in dict.fromkeys(items)
+        if counts[item] > 1 or item in already_processed
+    ]
+
+
+def issue_result(issue_body):
+    match = SECTION_PATTERN.search(issue_body)
+    if not match:
+        raise ValidationError("Issue form is missing the 'Hasil AI (JSON)' field.")
+
+    result = match.group(1).strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", result, flags=re.DOTALL)
+    if fenced:
+        result = fenced.group(1).strip()
+    try:
+        return json.loads(result, object_pairs_hook=reject_duplicate_keys)
+    except (json.JSONDecodeError, ValidationError) as error:
+        raise ValidationError(f"Result must be valid JSON with no duplicate keys: {error}") from error
+
+
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValidationError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def require_text(payload, key, minimum, maximum):
+    value = payload.get(key)
+    if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
+        raise ValidationError(f"'{key}' must be text with {minimum}-{maximum} characters.")
+    if value != value.strip():
+        raise ValidationError(f"'{key}' must not have leading or trailing whitespace.")
+    return value
+
+
+def validate_categories(values, field, required):
+    if not isinstance(values, list):
+        raise ValidationError(f"'{field}' must be a JSON array.")
+    if required and not 1 <= len(values) <= 3:
+        raise ValidationError("'categories' must contain 1-3 items.")
+    if not required and len(values) > 10:
+        raise ValidationError("'tags' must contain no more than 10 items.")
+    if any(
+        not isinstance(value, str)
+        or not CATEGORY_PATTERN.fullmatch(value)
+        or len(value) > 40
+        for value in values
+    ):
+        raise ValidationError(f"Every '{field}' item must use lowercase letters, digits, or hyphens.")
+    if len(set(values)) != len(values):
+        raise ValidationError(f"'{field}' must not contain duplicates.")
+    return values
+
+
+def validate_sources(sources, readme_is_short):
+    if not isinstance(sources, list) or len(sources) > 20:
+        raise ValidationError("'sources' must be an array with no more than 20 items.")
+    if readme_is_short and len(sources) < 2:
+        raise ValidationError("README data is short; include at least two researched sources.")
+
+    domains = set()
+    normalized = []
+    for source in sources:
+        if not isinstance(source, dict) or set(source) != {"title", "url"}:
+            raise ValidationError("Each source must contain exactly 'title' and 'url'.")
+        title = source["title"]
+        url = source["url"]
+        if (
+            not isinstance(title, str)
+            or not 1 <= len(title.strip()) <= 200
+            or any(unicodedata.category(char).startswith("C") for char in title)
+        ):
+            raise ValidationError("Each source title must contain 1-200 characters.")
+        if not isinstance(url, str) or len(url) > 2048 or any(char.isspace() for char in url):
+            raise ValidationError("Each source URL must be a valid HTTPS URL.")
+        parsed = urlparse(url)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or any(char in url for char in "<>")
+        ):
+            raise ValidationError("Each source URL must be a valid HTTPS URL.")
+        domains.add(parsed.hostname.lower())
+        normalized.append((title.strip(), url))
+    if readme_is_short and len(domains) < 2:
+        raise ValidationError("Use sources from at least two different domains for short README data.")
+    return normalized
+
+
+def validate_payload(payload, readme, posts_path=POSTS_PATH):
+    required_fields = REQUIRED_FIELDS | {"source_items", "duplicate_decisions"}
+    if not isinstance(payload, dict) or set(payload) != required_fields:
+        raise ValidationError(f"Result must contain exactly these fields: {', '.join(sorted(required_fields))}.")
+
+    title = require_text(payload, "title", 5, 120)
+    description = require_text(payload, "description", 20, 200)
+    categories = validate_categories(payload["categories"], "categories", required=True)
+    tags = validate_categories(payload["tags"], "tags", required=False)
+    content = payload["content"]
+    if not isinstance(content, str) or not content.strip():
+        raise ValidationError("'content' must be a non-empty Markdown string.")
+    content = content.strip()
+
+    article_words = word_count(content)
+    if not MINIMUM_ARTICLE_WORDS <= article_words <= MAXIMUM_ARTICLE_WORDS:
+        raise ValidationError(
+            f"Article content must contain {MINIMUM_ARTICLE_WORDS}-{MAXIMUM_ARTICLE_WORDS} words "
+            f"(received {article_words})."
+        )
+    if len(re.findall(r"(?m)^##\s+\S", content)) < 2:
+        raise ValidationError("Article content must have at least two level-two Markdown headings.")
+
+    pending_items = readme_items(readme)
+    selected_items = payload["source_items"]
+    if not isinstance(selected_items, list) or not selected_items:
+        raise ValidationError("'source_items' must contain at least one README list item.")
+    if any(not isinstance(item, str) or item not in pending_items for item in selected_items):
+        raise ValidationError("Every 'source_items' value must exactly match a current README list item.")
+    if len(set(selected_items)) != len(selected_items):
+        raise ValidationError("'source_items' must not contain duplicates.")
+
+    duplicates = find_duplicate_items(readme, posts_path)
+    decisions = payload["duplicate_decisions"]
+    if not isinstance(decisions, list):
+        raise ValidationError("'duplicate_decisions' must be a JSON array.")
+    duplicate_items = {duplicate["item"] for duplicate in duplicates}
+    decisions_by_item = {}
+    for decision in decisions:
+        if (
+            not isinstance(decision, dict)
+            or set(decision) != {"item", "resolution"}
+            or not isinstance(decision["item"], str)
+            or not isinstance(decision["resolution"], str)
+            or decision["item"] not in duplicate_items
+            or decision["resolution"] not in {"process", "skip"}
+            or decision["item"] in decisions_by_item
+        ):
+            raise ValidationError("Each duplicate decision must identify one duplicate and choose 'process' or 'skip'.")
+        decisions_by_item[decision["item"]] = decision["resolution"]
+    if set(decisions_by_item) != duplicate_items:
+        raise ValidationError("Resolve every exact duplicate through an AI question-and-answer session first.")
+    for item, resolution in decisions_by_item.items():
+        if (resolution == "process") != (item in selected_items):
+            raise ValidationError("Processed duplicate items must match their confirmed decisions.")
+        if resolution == "skip" and item in content:
+            raise ValidationError("Skipped duplicate items must not appear in the generated article.")
+
+    sources = validate_sources(payload["sources"], word_count(readme) < MINIMUM_README_WORDS)
+    if sources and any(
+        not re.search(rf"(?<!\w)\[{index}\](?!\w)", content)
+        for index in range(1, len(sources) + 1)
+    ):
+        raise ValidationError("Cite every source in the article as [1], [2], etc. in source order.")
+    return {
+        "title": title,
+        "description": description,
+        "categories": categories,
+        "tags": tags,
+        "content": content,
+        "sources": sources,
+        "source_items": selected_items,
+        "duplicate_decisions": decisions,
+    }
+
+
+def yaml_string(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render_post(article, date):
+    front_matter = [
+        "---",
+        f"title: {yaml_string(article['title'])}",
+        f"description: {yaml_string(article['description'])}",
+        f"date: {date}",
+        "categories:",
+        *[f"  - {yaml_string(category)}" for category in article["categories"]],
+        "tags:",
+        *[f"  - {yaml_string(tag)}" for tag in article["tags"]],
+        "source_items:",
+        *[f"  - {yaml_string(item)}" for item in article["source_items"]],
+        "---",
+        "",
+        article["content"],
+    ]
+    if article["sources"]:
+        front_matter.extend(["", "## Sumber", ""])
+        for index, (title, url) in enumerate(article["sources"], start=1):
+            escaped_title = title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+            front_matter.append(f"- [{index}] [{escaped_title}](<{url}>)")
+    return "\n".join(front_matter) + "\n"
+
+
+def slugify(title):
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
+    if not slug:
+        raise ValidationError("Title must contain characters that can form a filename.")
+    return slug[:80].rstrip("-")
+
+
+def remove_processed_items(readme, processed_items):
+    processed = set(processed_items)
+    retained = []
+    removed = set()
+    for line in readme.splitlines(keepends=True):
+        match = LIST_ITEM_PATTERN.match(line.rstrip("\r\n"))
+        if match and match.group(1).strip() in processed:
+            removed.add(match.group(1).strip())
+            continue
+        retained.append(line)
+    if removed != processed:
+        raise ValidationError("Could not safely match every processed item in README.md.")
+    return "".join(retained)
+
+
+def main():
+    readme = README_PATH.read_text(encoding="utf-8")
+    article = validate_payload(issue_result(os.environ["ISSUE_BODY"]), readme, POSTS_PATH)
+    today = datetime.now(timezone.utc).date().isoformat()
+    post_path = POSTS_PATH / f"{today}-{slugify(article['title'])}.md"
+    if post_path.exists():
+        raise ValidationError(f"A post already exists at {post_path.relative_to(ROOT)}.")
+    post_path.write_text(render_post(article, today), encoding="utf-8")
+    README_PATH.write_text(
+        remove_processed_items(readme, article["source_items"]),
+        encoding="utf-8",
+    )
+
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as output:
+            output.write(f"post_path={post_path.relative_to(ROOT)}\n")
+    print(f"Validated and generated {post_path.relative_to(ROOT)}.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValidationError) as error:
+        raise SystemExit(str(error)) from error

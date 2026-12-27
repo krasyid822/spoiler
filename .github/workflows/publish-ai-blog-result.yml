@@ -1,0 +1,52 @@
+name: Validate and publish AI blog result
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  publish:
+    if: startsWith(github.event.issue.title, '[AI Blog]') && contains(github.event.issue.body, '### Hasil AI (JSON)')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Validate result and create post
+        id: generate
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python .github/scripts/publish_ai_blog_result.py
+      - name: Create pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          POST_PATH: ${{ steps.generate.outputs.post_path }}
+        run: |
+          set -euo pipefail
+          branch="ai-blog-result-${ISSUE_NUMBER}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -- "$POST_PATH" README.md
+          git commit -m "Add AI-assisted blog post"
+          git push --set-upstream origin "$branch"
+          gh pr create \
+            --title "AI-assisted blog post from issue #${ISSUE_NUMBER}" \
+            --body "Validated blog draft generated from issue #${ISSUE_NUMBER}. Please review the content and category before merging." \
+            --head "$branch" \
+            --base main
+      - name: Report validation failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "The automatic publish workflow failed. Check this run's logs, correct the AI Blog Result, and submit it in a new issue."

@@ -1,0 +1,16 @@
+name: AI Blog Result
+description: Submit the AI-generated JSON result for validation and blog publication.
+title: "[AI Blog] Hasil prompt"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Generate the prompt with the **Generate AI blog prompt** workflow first. Paste the AI's complete JSON response below without changing its required fields.
+  - type: textarea
+    id: ai_result
+    attributes:
+      label: Hasil AI (JSON)
+      description: The workflow validates the article and source items, then proposes the post and README cleanup together in a pull request.
+      placeholder: Paste the complete JSON response here.
+    validations:
+      required: true
