@@ -1,0 +1,1 @@
+- Ada alasan kuat kenapa penulis ngebet membetulkan pemahaman, penulis tidak ingin adik mengikuti penulis yang sesat.
