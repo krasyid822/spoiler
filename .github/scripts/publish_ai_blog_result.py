@@ -87,10 +87,7 @@ def find_duplicate_items(readme, posts_path=POSTS_PATH):
 
 def issue_result(issue_body):
     match = SECTION_PATTERN.search(issue_body)
-    if not match:
-        raise ValidationError("Issue form is missing the 'Hasil AI (JSON)' field.")
-
-    result = match.group(1).strip()
+    result = match.group(1).strip() if match else issue_body.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", result, flags=re.DOTALL)
     if fenced:
         result = fenced.group(1).strip()

@@ -1,0 +1,8 @@
+name: Generate AI blog prompt
+description: Buat issue untuk mendapatkan prompt dari butir README yang belum diproses.
+title: "[AI Blog] Minta Prompt"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Buat issue ini untuk menerima prompt sebagai komentar. Salin prompt tersebut ke AI eksternal, lalu kirim seluruh hasil JSON sebagai komentar baru di sini. Workflow akan memvalidasi dan memublikasikan artikel ke GitHub Pages, memperbarui README, lalu menutup issue jika berhasil.

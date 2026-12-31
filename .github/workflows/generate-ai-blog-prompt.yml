@@ -1,7 +1,8 @@
 name: Generate AI blog prompt
 
 on:
-  workflow_dispatch:
+  issues:
+    types: [opened]
 
 permissions:
   contents: read
@@ -9,29 +10,62 @@ permissions:
 
 jobs:
   generate-prompt:
+    if: startsWith(github.event.issue.title, '[AI Blog] Minta Prompt')
     runs-on: ubuntu-latest
     steps:
+      - name: Acknowledge prompt request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "⏳ Permintaan diterima. Saya sedang menyiapkan prompt dari README."
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
       - name: Generate prompt from README
-        run: python .github/scripts/generate_ai_blog_prompt.py
-      - name: Create issue containing the prompt
-        id: issue
+        id: generate
+        continue-on-error: true
+        run: |
+          if output="$(python .github/scripts/generate_ai_blog_prompt.py 2>&1)"; then
+            echo "$output"
+          else
+            status=$?
+            {
+              echo "error<<EOF"
+              echo "$output"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+      - name: Post the prompt as an issue comment
+        if: steps.generate.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
-          issue_url="$(gh issue create \
-            --title "[AI Prompt] Olah README - run #${GITHUB_RUN_NUMBER}" \
-            --body-file ai-blog-prompt.md)"
-          echo "url=$issue_url" >> "$GITHUB_OUTPUT"
-      - name: Show prompt issue
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "⏳ Prompt sedang disiapkan dari README. Saya akan mengirimkannya sebagai komentar berikutnya."
+          gh issue comment "$ISSUE_NUMBER" --body-file ai-blog-prompt.md
+      - name: Report prompt generation failure
+        if: always() && (failure() || steps.generate.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          GENERATION_ERROR: ${{ steps.generate.outputs.error }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
-            echo "## Prompt siap disalin"
+            echo "❌ Prompt tidak dapat dibuat."
             echo
-            echo "Prompt dibuat sebagai issue: ${{ steps.issue.outputs.url }}"
+            echo '```text'
+            printf '%s\n' "${GENERATION_ERROR:-Gagal mengirim komentar prompt. Periksa log workflow.}"
+            echo '```'
             echo
-            echo "Salin prompt dari issue, berikan ke AI eksternal, lalu kirim JSON hasilnya melalui formulir **AI Blog Result**."
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "Log lengkap: ${RUN_URL}"
+          } > diagnostic.md
+          gh issue comment "$ISSUE_NUMBER" --body-file diagnostic.md
+      - name: Fail after reporting prompt error
+        if: failure() || steps.generate.outcome == 'failure'
+        run: exit 1

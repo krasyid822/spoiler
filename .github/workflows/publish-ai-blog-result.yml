@@ -1,52 +1,124 @@
 name: Validate and publish AI blog result
 
 on:
-  issues:
-    types: [opened]
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: write
   issues: write
-  pull-requests: write
+
+concurrency:
+  group: ai-blog-pages-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
 
 jobs:
   publish:
-    if: startsWith(github.event.issue.title, '[AI Blog]') && contains(github.event.issue.body, '### Hasil AI (JSON)')
+    if: >-
+      startsWith(github.event.issue.title, '[AI Blog] Minta Prompt') &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     steps:
+      - name: Acknowledge submitted result
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "⏳ Hasil AI diterima. Saya sedang memvalidasi JSON dan menyiapkan publikasi Pages serta pembersihan README."
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
       - name: Validate result and create post
         id: generate
+        continue-on-error: true
         env:
-          ISSUE_BODY: ${{ github.event.issue.body }}
-        run: python .github/scripts/publish_ai_blog_result.py
-      - name: Create pull request
+          ISSUE_BODY: ${{ github.event.comment.body }}
+        run: |
+          if output="$(python .github/scripts/publish_ai_blog_result.py 2>&1)"; then
+            echo "$output"
+          else
+            status=$?
+            {
+              echo "error<<EOF"
+              echo "$output"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+      - name: Report validation status
+        if: steps.generate.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           POST_PATH: ${{ steps.generate.outputs.post_path }}
         run: |
+          gh issue comment "$ISSUE_NUMBER" \
+            --body "✅ JSON valid. Artikel \`$POST_PATH\` dan perubahan README siap dipublikasikan ke branch Pages."
+      - name: Publish Pages and README updates
+        id: publish
+        if: steps.generate.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          POST_PATH: ${{ steps.generate.outputs.post_path }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
           set -euo pipefail
-          branch="ai-blog-result-${ISSUE_NUMBER}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
           git add -- "$POST_PATH" README.md
-          git commit -m "Add AI-assisted blog post"
-          git push --set-upstream origin "$branch"
-          gh pr create \
-            --title "AI-assisted blog post from issue #${ISSUE_NUMBER}" \
-            --body "Validated blog draft generated from issue #${ISSUE_NUMBER}. Please review the content and category before merging." \
-            --head "$branch" \
-            --base main
-      - name: Report validation failure
-        if: failure()
+          if output="$(git commit -m "Publish AI-assisted blog post from issue #${ISSUE_NUMBER}" 2>&1 && git push origin "HEAD:${DEFAULT_BRANCH}" 2>&1)"; then
+            echo "$output"
+          else
+            status=$?
+            {
+              echo "error<<EOF"
+              echo "$output"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
+      - name: Report publish status
+        if: steps.publish.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           gh issue comment "$ISSUE_NUMBER" \
-            --body "The automatic publish workflow failed. Check this run's logs, correct the AI Blog Result, and submit it in a new issue."
+            --body "✅ Publikasi berhasil. Pages akan diperbarui dari commit ini; butir yang diproses sudah dihapus dari README."
+      - name: Close issue after successful publish
+        if: steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: gh issue close "$ISSUE_NUMBER" --reason completed
+      - name: Report failure with diagnostics
+        if: always() && (failure() || steps.generate.outcome == 'failure' || steps.publish.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          VALIDATION_ERROR: ${{ steps.generate.outputs.error }}
+          PUBLISH_ERROR: ${{ steps.publish.outputs.error }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "❌ Workflow publikasi mengalami kegagalan. Jika publikasi belum selesai, issue tetap terbuka agar hasilnya bisa diperbaiki dan dikirim ulang sebagai komentar baru."
+            echo
+            echo "Komentar hasil AI: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}#issuecomment-${COMMENT_ID}"
+            echo
+            echo "Diagnostik:"
+            echo '```text'
+            printf '%s\n' "${VALIDATION_ERROR:-${PUBLISH_ERROR:-Tahap workflow gagal. Buka log lengkap untuk detail.}}"
+            echo '```'
+            echo
+            echo "Log lengkap: ${RUN_URL}"
+          } > diagnostic.md
+          gh issue comment "$ISSUE_NUMBER" --body-file diagnostic.md
+      - name: Fail after reporting publication error
+        if: failure() || steps.generate.outcome == 'failure' || steps.publish.outcome == 'failure'
+        run: exit 1

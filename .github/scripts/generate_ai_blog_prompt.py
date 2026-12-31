@@ -12,7 +12,8 @@ MINIMUM_README_WORDS = 120
 AI_SESSION_GUIDANCE = (
     "Prompt ini digunakan oleh AI eksternal dalam sesi chat. Lakukan semua tanya-jawab "
     "klarifikasi di sesi AI tersebut. GitHub Actions tidak menjalankan AI atau bertanya; "
-    "runner hanya menerima JSON final, memvalidasinya, lalu menyiapkan post dan perubahan README."
+    "runner hanya menerima JSON final melalui komentar issue, memvalidasinya, lalu "
+    "mempublikasikan post ke Pages dan membersihkan README."
 )
 
 
@@ -103,6 +104,8 @@ Setelah pertanyaan duplikat dijawab, keluarkan hanya satu objek JSON yang valid,
 ```
 
 `categories` wajib berisi 1 sampai 3 kategori berupa huruf kecil, angka, atau tanda hubung. `tags` boleh kosong. `sources` berisi sumber riset yang benar-benar digunakan; jangan menaruh URL rekaan. Rujuk sumber dalam artikel dengan nomor `[1]`, `[2]`, dan seterusnya sesuai urutan sumber. Isi `content` adalah artikel saja, tanpa front matter YAML. Pastikan JSON di-escape dengan benar.
+
+Saat menulis nilai string JSON apa pun, escape setiap tanda kutip ganda di dalam nilainya sebagai `\\\"`, setiap backslash sebagai `\\\\`, dan setiap baris baru sebagai `\\n`. Jangan pernah memasukkan tanda kutip ganda atau baris baru mentah ke dalam nilai string. Contoh: tulis `\\\"kutipan di dalam artikel\\\"`, bukan `"kutipan di dalam artikel"`. Aturan ini juga berlaku untuk `source_items` dan semua teks yang disalin dari README. Keluarkan satu objek JSON valid saja.
 
 ## README.md ({readme_words} kata)
 

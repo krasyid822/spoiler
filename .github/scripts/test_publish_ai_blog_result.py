@@ -52,6 +52,23 @@ class PublishResultTests(unittest.TestCase):
         self.assertIn("AI eksternal dalam sesi chat", generate_ai_blog_prompt.AI_SESSION_GUIDANCE)
         self.assertIn("runner hanya menerima JSON final", generate_ai_blog_prompt.AI_SESSION_GUIDANCE)
 
+    def test_generated_prompt_requires_escaping_quotes_and_newlines_in_json_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            readme_path = root / "README.md"
+            output_path = root / "ai-blog-prompt.md"
+            readme_path.write_text("- item sumber\n" + "konteks tambahan " * 130, encoding="utf-8")
+            with (
+                patch.object(generate_ai_blog_prompt, "README_PATH", readme_path),
+                patch.object(generate_ai_blog_prompt, "OUTPUT_PATH", output_path),
+            ):
+                generate_ai_blog_prompt.main()
+
+            prompt = output_path.read_text(encoding="utf-8")
+            self.assertIn(r"tanda kutip ganda di dalam nilainya sebagai `\"`", prompt)
+            self.assertIn(r"setiap baris baru sebagai `\n`", prompt)
+            self.assertIn(r"`\"kutipan di dalam artikel\"`", prompt)
+
     def test_duplicate_prompt_requires_interactive_resolution(self):
         guidance = generate_ai_blog_prompt.duplicate_guidance(
             [{"item": "repeat this", "occurrences": 2, "previously_processed": False}]
@@ -163,6 +180,11 @@ class PublishResultTests(unittest.TestCase):
     def test_rejects_duplicate_json_keys(self):
         with self.assertRaisesRegex(publisher.ValidationError, "Duplicate JSON key"):
             publisher.issue_result("### Hasil AI (JSON)\n{\"title\":\"first\",\"title\":\"second\"}")
+
+    def test_accepts_json_from_issue_comment(self):
+        payload = valid_payload()
+        result = publisher.issue_result(json.dumps(payload, ensure_ascii=False))
+        self.assertEqual(result["title"], payload["title"])
 
 
 if __name__ == "__main__":
