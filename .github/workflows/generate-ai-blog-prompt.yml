@@ -3,6 +3,7 @@ name: Generate AI blog prompt
 on:
   issues:
     types: [opened]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,13 +11,26 @@ permissions:
 
 jobs:
   generate-prompt:
-    if: startsWith(github.event.issue.title, '[AI Blog] Minta Prompt')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && startsWith(github.event.issue.title, '[AI Blog] Minta Prompt'))
     runs-on: ubuntu-latest
     steps:
+      - name: Create prompt issue
+        if: github.event_name == 'workflow_dispatch'
+        id: create_issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          issue_number="$(
+            gh api "repos/$GITHUB_REPOSITORY/issues" \
+              -f title="[AI Blog] Minta Prompt" \
+              -f body="Issue ini dibuat otomatis untuk menghasilkan prompt dari README." \
+              --jq '.number'
+          )"
+          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
       - name: Acknowledge prompt request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_NUMBER: ${{ github.event_name == 'workflow_dispatch' && steps.create_issue.outputs.issue_number || github.event.issue.number }}
         run: |
           gh issue comment "$ISSUE_NUMBER" \
             --body "⏳ Permintaan diterima. Saya sedang menyiapkan prompt dari README."
@@ -43,7 +57,7 @@ jobs:
         if: steps.generate.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_NUMBER: ${{ github.event_name == 'workflow_dispatch' && steps.create_issue.outputs.issue_number || github.event.issue.number }}
         run: |
           gh issue comment "$ISSUE_NUMBER" \
             --body "⏳ Prompt sedang disiapkan dari README. Saya akan mengirimkannya sebagai komentar berikutnya."
@@ -52,7 +66,7 @@ jobs:
         if: always() && (failure() || steps.generate.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_NUMBER: ${{ github.event_name == 'workflow_dispatch' && steps.create_issue.outputs.issue_number || github.event.issue.number }}
           GENERATION_ERROR: ${{ steps.generate.outputs.error }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
