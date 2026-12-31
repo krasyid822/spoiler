@@ -65,9 +65,10 @@ class PublishResultTests(unittest.TestCase):
                 generate_ai_blog_prompt.main()
 
             prompt = output_path.read_text(encoding="utf-8")
-            self.assertIn(r"tanda kutip ganda di dalam nilainya sebagai `\"`", prompt)
-            self.assertIn(r"setiap baris baru sebagai `\n`", prompt)
-            self.assertIn(r"`\"kutipan di dalam artikel\"`", prompt)
+            self.assertIn(r"escape tanda kutip ganda sebagai `\"`", prompt)
+            self.assertIn(r"baris baru sebagai `\n`", prompt)
+            self.assertIn(r'{"content":"Istilah \"lebih baik\" perlu konteks.","source_items":["Orang yang Memiliki \"Bukti\" pada Bidang Tertentu"]}', prompt)
+            self.assertIn("jangan menghapus backslash sebelum tanda kutip di dalam nilai", prompt)
 
     def test_duplicate_prompt_requires_interactive_resolution(self):
         guidance = generate_ai_blog_prompt.duplicate_guidance(
