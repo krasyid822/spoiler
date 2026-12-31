@@ -20,6 +20,7 @@ jobs:
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Acknowledge submitted result
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -27,7 +28,6 @@ jobs:
         run: |
           gh issue comment "$ISSUE_NUMBER" \
             --body "⏳ Hasil AI diterima. Saya sedang memvalidasi JSON dan menyiapkan publikasi Pages serta pembersihan README."
-      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
