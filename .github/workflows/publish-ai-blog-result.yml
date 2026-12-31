@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Validate result and create post
+      - name: Validate result and create topic posts
         id: generate
         continue-on-error: true
         env:
@@ -53,10 +53,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          POST_PATH: ${{ steps.generate.outputs.post_path }}
+          POST_PATHS: ${{ steps.generate.outputs.post_paths }}
+          POST_COUNT: ${{ steps.generate.outputs.post_count }}
         run: |
-          gh issue comment "$ISSUE_NUMBER" \
-            --body "✅ JSON valid. Artikel \`$POST_PATH\` dan perubahan README siap dipublikasikan ke branch Pages."
+          {
+            echo "✅ JSON valid. ${POST_COUNT} artikel terpisah dan perubahan README siap dipublikasikan ke branch Pages:"
+            echo
+            while IFS= read -r post_path; do
+              [ -z "$post_path" ] || printf -- '- `%s`\n' "$post_path"
+            done <<< "$POST_PATHS"
+          } > status.md
+          gh issue comment "$ISSUE_NUMBER" --body-file status.md
       - name: Publish Pages and README updates
         id: publish
         if: steps.generate.outcome == 'success'
@@ -64,13 +71,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          POST_PATH: ${{ steps.generate.outputs.post_path }}
+          POST_PATHS: ${{ steps.generate.outputs.post_paths }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- "$POST_PATH" README.md
+          git add -- README.md
+          while IFS= read -r post_path; do
+            [ -z "$post_path" ] || git add -- "$post_path"
+          done <<< "$POST_PATHS"
           if output="$(git commit -m "Publish AI-assisted blog post from issue #${ISSUE_NUMBER}" 2>&1 && git push origin "HEAD:${DEFAULT_BRANCH}" 2>&1)"; then
             echo "$output"
           else

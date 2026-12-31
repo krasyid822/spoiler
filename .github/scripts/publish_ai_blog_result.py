@@ -14,6 +14,8 @@ POSTS_PATH = ROOT / "_posts"
 MINIMUM_ARTICLE_WORDS = 250
 MAXIMUM_ARTICLE_WORDS = 10000
 REQUIRED_FIELDS = {"title", "description", "categories", "tags", "content", "sources"}
+RESULT_REQUIRED_FIELDS = {"posts", "duplicate_decisions"}
+POST_REQUIRED_FIELDS = REQUIRED_FIELDS | {"source_items"}
 CATEGORY_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SECTION_PATTERN = re.compile(r"(?ms)^### Hasil AI \(JSON\)\s*\n(.*?)(?=^### |\Z)")
 LIST_ITEM_PATTERN = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*?)\s*$")
@@ -267,6 +269,20 @@ def escape_unescaped_quotes(text, forced_escape_positions=frozenset()):
     return "".join(repaired), changed, terminator_positions
 
 
+def has_result_shape(payload):
+    return (
+        isinstance(payload, dict)
+        and set(payload) == RESULT_REQUIRED_FIELDS
+        and isinstance(payload["posts"], list)
+        and bool(payload["posts"])
+        and all(
+            isinstance(post, dict) and set(post) == POST_REQUIRED_FIELDS
+            for post in payload["posts"]
+        )
+        and isinstance(payload["duplicate_decisions"], list)
+    )
+
+
 def parse_json_with_quote_repair(text, original_error_position):
     pending = deque([frozenset()])
     visited = set()
@@ -290,9 +306,7 @@ def parse_json_with_quote_repair(text, original_error_position):
             continue
         try:
             payload = json.loads(repaired, object_pairs_hook=reject_duplicate_keys)
-            if not isinstance(payload, dict) or set(payload) != (
-                REQUIRED_FIELDS | {"source_items", "duplicate_decisions"}
-            ):
+            if not has_result_shape(payload):
                 invalid_shape = True
                 repairable_positions = sorted(
                     [
@@ -439,10 +453,11 @@ def validate_sources(sources):
     return normalized
 
 
-def validate_payload(payload, readme, posts_path=POSTS_PATH):
-    required_fields = REQUIRED_FIELDS | {"source_items", "duplicate_decisions"}
-    if not isinstance(payload, dict) or set(payload) != required_fields:
-        raise ValidationError(f"Result must contain exactly these fields: {', '.join(sorted(required_fields))}.")
+def validate_post(payload, readme, pending_items):
+    if not isinstance(payload, dict) or set(payload) != POST_REQUIRED_FIELDS:
+        raise ValidationError(
+            f"Each post must contain exactly these fields: {', '.join(sorted(POST_REQUIRED_FIELDS))}."
+        )
 
     title = require_text(payload, "title", 5, 120)
     description = require_text(payload, "description", 20, 200)
@@ -456,18 +471,17 @@ def validate_payload(payload, readme, posts_path=POSTS_PATH):
     article_words = word_count(content)
     if not MINIMUM_ARTICLE_WORDS <= article_words <= MAXIMUM_ARTICLE_WORDS:
         raise ValidationError(
-            f"Article content must contain {MINIMUM_ARTICLE_WORDS}-{MAXIMUM_ARTICLE_WORDS} words "
+            f"Each post must contain {MINIMUM_ARTICLE_WORDS}-{MAXIMUM_ARTICLE_WORDS} words "
             f"(received {article_words})."
         )
     if len(re.findall(r"(?m)^##\s+\S", content)) < 2:
-        raise ValidationError("Article content must have at least two level-two Markdown headings.")
+        raise ValidationError("Every post must have at least two level-two Markdown headings.")
 
-    pending_items = readme_items(readme)
     selected_items = payload["source_items"]
     if not isinstance(selected_items, list) or not selected_items:
-        raise ValidationError("'source_items' must contain at least one README list item.")
+        raise ValidationError("Each post's 'source_items' must contain one README topic.")
     if any(not isinstance(item, str) for item in selected_items):
-        raise ValidationError("Every 'source_items' value must exactly match a current README source unit.")
+        raise ValidationError("Every 'source_items' value must exactly match a current README topic.")
     selected_items, split_items_corrected = correct_split_source_items(
         selected_items,
         pending_items,
@@ -480,10 +494,50 @@ def validate_payload(payload, readme, posts_path=POSTS_PATH):
     )
     if source_items_corrected:
         print("Automatically grouped legacy source_items between START/END markers.")
-    if any(not isinstance(item, str) or item not in pending_items for item in selected_items):
-        raise ValidationError("Every 'source_items' value must exactly match a current README source unit.")
-    if len(set(selected_items)) != len(selected_items):
-        raise ValidationError("'source_items' must not contain duplicates.")
+    if len(selected_items) != 1 or selected_items[0] not in pending_items:
+        raise ValidationError(
+            "Each post must identify exactly one complete README topic in 'source_items'."
+        )
+
+    sources = validate_sources(payload["sources"])
+    if sources and any(
+        not re.search(rf"(?<!\w)\[{index}\](?!\w)", content)
+        for index in range(1, len(sources) + 1)
+    ):
+        raise ValidationError("Cite every source in that post as [1], [2], etc. in source order.")
+    return {
+        "title": title,
+        "description": description,
+        "categories": categories,
+        "tags": tags,
+        "content": content,
+        "sources": sources,
+        "source_items": selected_items,
+    }
+
+
+def validate_payload(payload, readme, posts_path=POSTS_PATH):
+    if not isinstance(payload, dict) or set(payload) != RESULT_REQUIRED_FIELDS:
+        raise ValidationError(
+            f"Result must contain exactly these fields: {', '.join(sorted(RESULT_REQUIRED_FIELDS))}."
+        )
+    if not isinstance(payload["posts"], list) or not payload["posts"]:
+        raise ValidationError("'posts' must contain at least one separate topic post.")
+
+    pending_items = readme_items(readme)
+    if not pending_items:
+        raise ValidationError("README.md contains no pending topics.")
+    articles = [
+        validate_post(post, readme, pending_items)
+        for post in payload["posts"]
+    ]
+    posted_items = [
+        item
+        for article in articles
+        for item in article["source_items"]
+    ]
+    if len(set(posted_items)) != len(posted_items):
+        raise ValidationError("A README topic must not appear in more than one post.")
 
     duplicates = find_duplicate_items(readme, posts_path)
     decisions = payload["duplicate_decisions"]
@@ -505,26 +559,32 @@ def validate_payload(payload, readme, posts_path=POSTS_PATH):
         decisions_by_item[decision["item"]] = decision["resolution"]
     if set(decisions_by_item) != duplicate_items:
         raise ValidationError("Resolve every exact duplicate through an AI question-and-answer session first.")
-    for item, resolution in decisions_by_item.items():
-        if (resolution == "process") != (item in selected_items):
-            raise ValidationError("Processed duplicate items must match their confirmed decisions.")
-        if resolution == "skip" and item in content:
-            raise ValidationError("Skipped duplicate items must not appear in the generated article.")
 
-    sources = validate_sources(payload["sources"])
-    if sources and any(
-        not re.search(rf"(?<!\w)\[{index}\](?!\w)", content)
-        for index in range(1, len(sources) + 1)
+    posted_set = set(posted_items)
+    skipped_items = {
+        item
+        for item, resolution in decisions_by_item.items()
+        if resolution == "skip"
+    }
+    if any(
+        (resolution == "process") != (item in posted_set)
+        for item, resolution in decisions_by_item.items()
     ):
-        raise ValidationError("Cite every source in the article as [1], [2], etc. in source order.")
+        raise ValidationError("Processed duplicate topics must have one post; skipped topics must not.")
+    if posted_set != set(pending_items) - skipped_items:
+        raise ValidationError(
+            "Every pending topic must have exactly one post unless its duplicate decision is 'skip'."
+        )
+    if any(
+        item in article["content"]
+        for item in skipped_items
+        for article in articles
+    ):
+        raise ValidationError("Skipped duplicate topics must not appear in any generated post.")
+
     return {
-        "title": title,
-        "description": description,
-        "categories": categories,
-        "tags": tags,
-        "content": content,
-        "sources": sources,
-        "source_items": selected_items,
+        "posts": articles,
+        "source_items": posted_items,
         "duplicate_decisions": decisions,
     }
 
@@ -582,22 +642,32 @@ def remove_processed_items(readme, processed_items):
 
 def main():
     readme = README_PATH.read_text(encoding="utf-8")
-    article = validate_payload(issue_result(os.environ["ISSUE_BODY"]), readme, POSTS_PATH)
+    result = validate_payload(issue_result(os.environ["ISSUE_BODY"]), readme, POSTS_PATH)
     today = datetime.now(timezone.utc).date().isoformat()
-    post_path = POSTS_PATH / f"{today}-{slugify(article['title'])}.md"
-    if post_path.exists():
-        raise ValidationError(f"A post already exists at {post_path.relative_to(ROOT)}.")
-    post_path.write_text(render_post(article, today), encoding="utf-8")
+    post_paths = [
+        POSTS_PATH / f"{today}-{slugify(article['title'])}.md"
+        for article in result["posts"]
+    ]
+    if len(set(post_paths)) != len(post_paths):
+        raise ValidationError("Two generated posts resolve to the same filename.")
+    for post_path in post_paths:
+        if post_path.exists():
+            raise ValidationError(f"A post already exists at {post_path.relative_to(ROOT)}.")
+    for article, post_path in zip(result["posts"], post_paths):
+        post_path.write_text(render_post(article, today), encoding="utf-8")
     README_PATH.write_text(
-        remove_processed_items(readme, article["source_items"]),
+        remove_processed_items(readme, result["source_items"]),
         encoding="utf-8",
     )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
     if output_path:
         with open(output_path, "a", encoding="utf-8") as output:
-            output.write(f"post_path={post_path.relative_to(ROOT)}\n")
-    print(f"Validated and generated {post_path.relative_to(ROOT)}.")
+            output.write("post_paths<<EOF\n")
+            output.write("\n".join(str(path.relative_to(ROOT)) for path in post_paths))
+            output.write("\nEOF\n")
+            output.write(f"post_count={len(post_paths)}\n")
+    print(f"Validated and generated {len(post_paths)} separate posts.")
 
 
 if __name__ == "__main__":
