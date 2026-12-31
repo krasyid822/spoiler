@@ -1,3 +1,7 @@
+## Buat prompt artikel
+
+[New issue](https://github.com/krasyid822/spoiler/issues/new?template=ai-blog-prompt.yml)
+
 - Ada alasan kuat kenapa penulis ngebet membetulkan pemahaman, penulis tidak ingin adik mengikuti penulis yang sesat.
 - ===START===
   Pertanyaan "bagaimana menjalani kehidupan ini lebih baik?" bersifat sangat terbuka. Jika dilemparkan ke sembarang tempat, jawabannya sering kali berakhir sebagai klise atau nasihat umum yang tidak relevan dengan kondisi nyata.
