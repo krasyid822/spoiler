@@ -1,6 +1,6 @@
 ## Buat prompt artikel
 
-[New issue](https://github.com/krasyid822/spoiler/issues/new?template=ai-blog-prompt.yml)
+[New issue](https://github.com/krasyid822/spoiler/issues/new?template=ai-blog-prompt.yml&title=%5BAI%20Blog%5D%20Minta%20Prompt)
 
 - Ada alasan kuat kenapa penulis ngebet membetulkan pemahaman, penulis tidak ingin adik mengikuti penulis yang sesat.
 - ===START===
