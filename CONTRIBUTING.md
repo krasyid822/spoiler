@@ -1,5 +1,6 @@
 # Cara Proses Data
 * Gunakan "Issues: New Issue" untuk mendapatkan prompt.
+* Github Action akan merespon di komentar issue tersebut untuk mengirimkan prompt yang dibutuhkan
 * Kirimkan hasil json nya ke komentar issue tersebut.
 
 # Cara Memasukkan Data
