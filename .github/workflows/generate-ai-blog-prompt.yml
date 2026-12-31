@@ -13,6 +13,7 @@ jobs:
     if: startsWith(github.event.issue.title, '[AI Blog] Minta Prompt')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Acknowledge prompt request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -20,7 +21,6 @@ jobs:
         run: |
           gh issue comment "$ISSUE_NUMBER" \
             --body "⏳ Permintaan diterima. Saya sedang menyiapkan prompt dari README."
-      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
