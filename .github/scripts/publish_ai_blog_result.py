@@ -85,6 +85,45 @@ def find_duplicate_items(readme, posts_path=POSTS_PATH):
     ]
 
 
+def escape_unescaped_quotes(text):
+    repaired = []
+    in_string = False
+    changed = False
+    index = 0
+
+    while index < len(text):
+        char = text[index]
+        if not in_string:
+            repaired.append(char)
+            if char == '"':
+                in_string = True
+            index += 1
+            continue
+
+        if char == "\\":
+            repaired.append(text[index : index + 2])
+            index += 2
+            continue
+
+        if char == '"':
+            lookahead = index + 1
+            while lookahead < len(text) and text[lookahead].isspace():
+                lookahead += 1
+            if lookahead == len(text) or text[lookahead] in ",}]:":  # probable string terminator
+                in_string = False
+                repaired.append(char)
+            else:
+                repaired.append(r"\"")
+                changed = True
+            index += 1
+            continue
+
+        repaired.append(char)
+        index += 1
+
+    return "".join(repaired), changed
+
+
 def issue_result(issue_body):
     match = SECTION_PATTERN.search(issue_body)
     result = match.group(1).strip() if match else issue_body.strip()
@@ -93,7 +132,22 @@ def issue_result(issue_body):
         result = fenced.group(1).strip()
     try:
         return json.loads(result, object_pairs_hook=reject_duplicate_keys)
-    except (json.JSONDecodeError, ValidationError) as error:
+    except json.JSONDecodeError as error:
+        repaired, changed = escape_unescaped_quotes(result)
+        if not changed:
+            raise ValidationError(
+                f"Result must be valid JSON with no duplicate keys: {error}"
+            ) from error
+        try:
+            payload = json.loads(repaired, object_pairs_hook=reject_duplicate_keys)
+        except (json.JSONDecodeError, ValidationError) as repair_error:
+            raise ValidationError(
+                "Result must be valid JSON with no duplicate keys; "
+                f"automatic quote correction failed: {repair_error}"
+            ) from error
+        print("Automatically escaped unescaped double quotes in JSON strings.")
+        return payload
+    except ValidationError as error:
         raise ValidationError(f"Result must be valid JSON with no duplicate keys: {error}") from error
 
 

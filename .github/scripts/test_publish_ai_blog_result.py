@@ -187,6 +187,33 @@ class PublishResultTests(unittest.TestCase):
         result = publisher.issue_result(json.dumps(payload, ensure_ascii=False))
         self.assertEqual(result["title"], payload["title"])
 
+    def test_auto_escapes_unescaped_quotes_inside_json_strings(self):
+        payload = valid_payload()
+        payload["content"] = payload["content"].replace(
+            "Pembuka artikel",
+            'Pembuka "artikel"',
+        )
+        payload["source_items"] = ['Orang yang Memiliki "Bukti" pada Bidang Tertentu']
+        malformed = json.dumps(payload, ensure_ascii=False)
+        malformed = malformed.replace(r'\"artikel\"', '"artikel"')
+        malformed = malformed.replace(r'\"Bukti\"', '"Bukti"')
+
+        result = publisher.issue_result(malformed)
+        article = validate(
+            result,
+            '- Orang yang Memiliki "Bukti" pada Bidang Tertentu\n',
+        )
+
+        self.assertEqual(article["content"], payload["content"].strip())
+        self.assertEqual(article["source_items"], payload["source_items"])
+
+    def test_auto_correction_does_not_accept_unrelated_json_errors(self):
+        with self.assertRaisesRegex(
+            publisher.ValidationError,
+            "JSON|fields",
+        ):
+            publisher.issue_result('{"title":"missing comma" "description":"still malformed"}')
+
 
 if __name__ == "__main__":
     unittest.main()
