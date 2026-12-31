@@ -103,9 +103,16 @@ Setelah pertanyaan duplikat dijawab, keluarkan hanya satu objek JSON yang valid,
 }}
 ```
 
-`categories` wajib berisi 1 sampai 3 kategori berupa huruf kecil, angka, atau tanda hubung. `tags` boleh kosong. `sources` berisi sumber riset yang benar-benar digunakan; jangan menaruh URL rekaan. Rujuk sumber dalam artikel dengan nomor `[1]`, `[2]`, dan seterusnya sesuai urutan sumber. Isi `content` adalah artikel saja, tanpa front matter YAML. Pastikan JSON di-escape dengan benar.
+`categories` wajib berisi 1 sampai 3 kategori berupa huruf kecil, angka, atau tanda hubung. `tags` boleh kosong. `sources` berisi sumber riset yang benar-benar digunakan; jangan menaruh URL rekaan. Rujuk sumber dalam artikel dengan nomor `[1]`, `[2]`, dan seterusnya sesuai urutan sumber. Isi `content` adalah artikel saja, tanpa front matter YAML.
 
-Saat menulis nilai string JSON apa pun, escape setiap tanda kutip ganda di dalam nilainya sebagai `\\\"`, setiap backslash sebagai `\\\\`, dan setiap baris baru sebagai `\\n`. Jangan pernah memasukkan tanda kutip ganda atau baris baru mentah ke dalam nilai string. Contoh: tulis `\\\"kutipan di dalam artikel\\\"`, bukan `"kutipan di dalam artikel"`. Aturan ini juga berlaku untuk `source_items` dan semua teks yang disalin dari README. Keluarkan satu objek JSON valid saja.
+JSON harus bisa langsung dibaca oleh parser. Jangan menulis JSON secara perkiraan atau mengeluarkan objek sebagai teks/code fence. Sebelum menjawab, periksa bahwa seluruh string di-escape dengan benar dan semua tanda kurung serta koma valid. Di dalam nilai string, escape tanda kutip ganda sebagai `\\\"`, backslash sebagai `\\\\`, dan baris baru sebagai `\\n`; jangan gunakan tanda kutip ganda atau baris baru mentah. Untuk menghindari kesalahan, gunakan tanda kutip tunggal atau format miring di prosa artikel bila memungkinkan. Teks di `source_items` harus tetap persis sama dengan README, termasuk tanda kutipnya, tetapi tanda kutip tersebut tetap harus di-escape dalam JSON.
+
+Contoh valid untuk teks yang berisi tanda kutip:
+```json
+{{"content":"Istilah \\\"lebih baik\\\" perlu konteks.","source_items":["Orang yang Memiliki \\\"Bukti\\\" pada Bidang Tertentu"]}}
+```
+
+Contoh di atas menunjukkan karakter escape yang wajib ada di keluaran JSON; jangan menghapus backslash sebelum tanda kutip di dalam nilai. Keluarkan satu objek JSON valid saja.
 
 ## README.md ({readme_words} kata)
 
