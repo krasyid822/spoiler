@@ -1,6 +1,6 @@
 import json
 import os
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime, timezone
 from pathlib import Path
 import re
@@ -127,6 +127,50 @@ def correct_legacy_grouped_source_items(selected_items, readme):
     return corrected, True
 
 
+def correct_split_source_items(selected_items, pending_items):
+    pending = set(pending_items)
+    corrected = []
+    changed = False
+    index = 0
+
+    while index < len(selected_items):
+        item = selected_items[index]
+        if item in pending:
+            corrected.append(item)
+            index += 1
+            continue
+
+        matches = []
+        for end in range(index + 2, len(selected_items) + 1):
+            parts = selected_items[index:end]
+            if any(part in pending for part in parts):
+                continue
+            joined = '", "'.join(parts)
+            variants = {
+                joined,
+                joined.replace('\'"', '"'),
+                joined.replace("'", '"'),
+                joined.replace("'", ""),
+            }
+            matches.extend(
+                (end, candidate)
+                for candidate in variants
+                if candidate in pending
+            )
+        matches = list(dict.fromkeys(matches))
+        if len(matches) != 1:
+            corrected.append(item)
+            index += 1
+            continue
+
+        end, source_item = matches[0]
+        corrected.append(source_item)
+        changed = True
+        index = end
+
+    return corrected, changed
+
+
 def published_source_items(posts_path=POSTS_PATH):
     items = set()
     if not posts_path.exists():
@@ -177,10 +221,11 @@ def find_duplicate_items(readme, posts_path=POSTS_PATH):
     ]
 
 
-def escape_unescaped_quotes(text):
+def escape_unescaped_quotes(text, forced_escape_positions=frozenset()):
     repaired = []
     in_string = False
     changed = False
+    terminator_positions = []
     index = 0
 
     while index < len(text):
@@ -198,12 +243,18 @@ def escape_unescaped_quotes(text):
             continue
 
         if char == '"':
+            if index in forced_escape_positions:
+                repaired.append(r"\"")
+                changed = True
+                index += 1
+                continue
             lookahead = index + 1
             while lookahead < len(text) and text[lookahead].isspace():
                 lookahead += 1
             if lookahead == len(text) or text[lookahead] in ",}]:":  # probable string terminator
                 in_string = False
                 repaired.append(char)
+                terminator_positions.append(index)
             else:
                 repaired.append(r"\"")
                 changed = True
@@ -213,7 +264,89 @@ def escape_unescaped_quotes(text):
         repaired.append(char)
         index += 1
 
-    return "".join(repaired), changed
+    return "".join(repaired), changed, terminator_positions
+
+
+def parse_json_with_quote_repair(text, original_error_position):
+    pending = deque([frozenset()])
+    visited = set()
+    attempts = 0
+    maximum_attempts = 256
+    last_error = None
+    last_validation_error = None
+    invalid_shape = False
+
+    while pending and attempts < maximum_attempts:
+        forced_escape_positions = pending.popleft()
+        if forced_escape_positions in visited:
+            continue
+        visited.add(forced_escape_positions)
+        repaired, changed, terminator_positions = escape_unescaped_quotes(
+            text,
+            forced_escape_positions,
+        )
+        attempts += 1
+        if not changed:
+            continue
+        try:
+            payload = json.loads(repaired, object_pairs_hook=reject_duplicate_keys)
+            if not isinstance(payload, dict) or set(payload) != (
+                REQUIRED_FIELDS | {"source_items", "duplicate_decisions"}
+            ):
+                invalid_shape = True
+                repairable_positions = sorted(
+                    [
+                        position
+                        for position in terminator_positions
+                        if abs(position - original_error_position) <= 512
+                        and position not in forced_escape_positions
+                    ],
+                    key=lambda position: abs(position - original_error_position),
+                )
+                for position in repairable_positions:
+                    pending.append(forced_escape_positions | {position})
+                continue
+            return payload
+        except json.JSONDecodeError as error:
+            last_error = error
+            repairable_positions = sorted(
+                [
+                    position
+                    for position in terminator_positions
+                    if abs(position - error.pos) <= 512
+                    and position not in forced_escape_positions
+                ],
+                key=lambda position: abs(position - error.pos),
+            )
+            for position in repairable_positions:
+                pending.append(forced_escape_positions | {position})
+        except ValidationError as error:
+            last_validation_error = error
+            repairable_positions = sorted(
+                [
+                    position
+                    for position in terminator_positions
+                    if abs(position - original_error_position) <= 512
+                    and position not in forced_escape_positions
+                ],
+                key=lambda position: abs(position - original_error_position),
+            )
+            for position in repairable_positions:
+                pending.append(forced_escape_positions | {position})
+
+    if attempts >= maximum_attempts:
+        raise ValidationError(
+            "Automatic quote correction exceeded its safe retry limit."
+        )
+    if invalid_shape:
+        raise ValidationError(
+            "Automatic quote correction did not produce the required JSON fields."
+        )
+    if last_validation_error:
+        raise last_validation_error
+    if last_error:
+        raise last_error
+    raise ValidationError("No safe automatic quote correction was found.")
 
 
 def issue_result(issue_body):
@@ -225,19 +358,14 @@ def issue_result(issue_body):
     try:
         return json.loads(result, object_pairs_hook=reject_duplicate_keys)
     except json.JSONDecodeError as error:
-        repaired, changed = escape_unescaped_quotes(result)
-        if not changed:
-            raise ValidationError(
-                f"Result must be valid JSON with no duplicate keys: {error}"
-            ) from error
         try:
-            payload = json.loads(repaired, object_pairs_hook=reject_duplicate_keys)
+            payload = parse_json_with_quote_repair(result, error.pos)
         except (json.JSONDecodeError, ValidationError) as repair_error:
             raise ValidationError(
                 "Result must be valid JSON with no duplicate keys; "
                 f"automatic quote correction failed: {repair_error}"
             ) from error
-        print("Automatically escaped unescaped double quotes in JSON strings.")
+        print("Automatically corrected unescaped double quotes in JSON strings.")
         return payload
     except ValidationError as error:
         raise ValidationError(f"Result must be valid JSON with no duplicate keys: {error}") from error
@@ -340,6 +468,12 @@ def validate_payload(payload, readme, posts_path=POSTS_PATH):
         raise ValidationError("'source_items' must contain at least one README list item.")
     if any(not isinstance(item, str) for item in selected_items):
         raise ValidationError("Every 'source_items' value must exactly match a current README source unit.")
+    selected_items, split_items_corrected = correct_split_source_items(
+        selected_items,
+        pending_items,
+    )
+    if split_items_corrected:
+        print("Automatically rejoined source_items split by unescaped quotes.")
     selected_items, source_items_corrected = correct_legacy_grouped_source_items(
         selected_items,
         readme,

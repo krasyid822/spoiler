@@ -105,11 +105,13 @@ Setelah pertanyaan duplikat dijawab, keluarkan hanya satu objek JSON yang valid,
 
 `categories` wajib berisi 1 sampai 3 kategori berupa huruf kecil, angka, atau tanda hubung. `tags` boleh kosong. `sources` berisi sumber riset yang benar-benar digunakan; jangan menaruh URL rekaan. Rujuk sumber dalam artikel dengan nomor `[1]`, `[2]`, dan seterusnya sesuai urutan sumber. Isi `content` adalah artikel saja, tanpa front matter YAML.
 
-JSON harus bisa langsung dibaca oleh parser. Jangan menulis JSON secara perkiraan atau mengeluarkan objek sebagai teks/code fence. Sebelum menjawab, periksa bahwa seluruh string di-escape dengan benar dan semua tanda kurung serta koma valid. Di dalam nilai string, escape tanda kutip ganda sebagai `\\\"`, backslash sebagai `\\\\`, dan baris baru sebagai `\\n`; jangan gunakan tanda kutip ganda atau baris baru mentah. Untuk menghindari kesalahan, gunakan tanda kutip tunggal atau format miring di prosa artikel bila memungkinkan. Teks di `source_items` harus tetap persis sama dengan README, termasuk tanda kutipnya, tetapi tanda kutip tersebut tetap harus di-escape dalam JSON.
+JSON harus bisa langsung dibaca oleh parser. Jangan menulis JSON secara perkiraan atau mengeluarkan objek sebagai teks/code fence. Sebelum menjawab, periksa bahwa seluruh string di-escape dengan benar dan semua tanda kurung serta koma valid. Di dalam nilai string, escape tanda kutip ganda sebagai `\\\"`, backslash sebagai `\\\\`, dan baris baru sebagai `\\n`; jangan gunakan tanda kutip ganda atau baris baru mentah. Escape tanda kutip juga saat setelahnya ada koma, titik dua, atau tanda baca: tanda baca itu bisa terlihat seperti pemisah JSON, tetapi tetap bagian dari string. Untuk menghindari kesalahan di prosa artikel, gunakan tanda kutip tunggal atau format miring bila memungkinkan. Teks di `source_items` harus tetap persis sama dengan README, termasuk tanda kutipnya, tetapi tanda kutip tersebut tetap harus di-escape dalam JSON.
+
+Jangan memecah satu unit README menjadi beberapa elemen `source_items`. Setiap elemen harus satu string utuh; bila unit berisi koma atau tanda kutip, pertahankan teksnya dan escape tanda kutip sesuai aturan JSON. Pastikan koma di dalam string tidak diperlakukan sebagai pemisah antar-elemen.
 
 Contoh valid untuk teks yang berisi tanda kutip:
 ```json
-{{"content":"Istilah \\\"lebih baik\\\" perlu konteks.","source_items":["Orang yang Memiliki \\\"Bukti\\\" pada Bidang Tertentu"]}}
+{{"content":"Pilih \\\"waktu\\\", \\\"kesehatan\\\", lalu lanjutkan.","source_items":["Contoh \\\"waktu\\\", \\\"kesehatan\\\""]}}
 ```
 
 Contoh di atas menunjukkan karakter escape yang wajib ada di keluaran JSON; jangan menghapus backslash sebelum tanda kutip di dalam nilai. Keluarkan satu objek JSON valid saja.

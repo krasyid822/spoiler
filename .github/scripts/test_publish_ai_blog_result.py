@@ -67,7 +67,9 @@ class PublishResultTests(unittest.TestCase):
             prompt = output_path.read_text(encoding="utf-8")
             self.assertIn(r"escape tanda kutip ganda sebagai `\"`", prompt)
             self.assertIn(r"baris baru sebagai `\n`", prompt)
-            self.assertIn(r'{"content":"Istilah \"lebih baik\" perlu konteks.","source_items":["Orang yang Memiliki \"Bukti\" pada Bidang Tertentu"]}', prompt)
+            self.assertIn(r'{"content":"Pilih \"waktu\", \"kesehatan\", lalu lanjutkan.","source_items":["Contoh \"waktu\", \"kesehatan\""]}', prompt)
+            self.assertIn("Escape tanda kutip juga saat setelahnya ada koma", prompt)
+            self.assertIn("Jangan memecah satu unit README menjadi beberapa elemen `source_items`", prompt)
             self.assertIn("jangan menghapus backslash sebelum tanda kutip di dalam nilai", prompt)
             self.assertIn("seluruh teks di antaranya adalah satu unit/topik", prompt)
 
@@ -264,6 +266,29 @@ class PublishResultTests(unittest.TestCase):
         )
 
         self.assertEqual(article["content"], payload["content"].strip())
+        self.assertEqual(article["source_items"], payload["source_items"])
+
+    def test_auto_repair_handles_quotes_followed_by_commas_inside_strings(self):
+        payload = valid_payload()
+        payload["content"] = payload["content"].replace(
+            "Pembuka artikel",
+            'Pembuka "waktu", "kesehatan", lalu lanjutkan.',
+        )
+        payload["source_items"] = ['Contoh "waktu", "kesehatan"']
+        malformed = json.dumps(payload, ensure_ascii=False)
+        malformed = malformed.replace(r'\"waktu\"', '"waktu"')
+        malformed = malformed.replace(r'\"kesehatan\"', '"kesehatan"')
+
+        result = publisher.issue_result(malformed)
+        article = validate(
+            result,
+            '- Contoh "waktu", "kesehatan"\n',
+        )
+
+        self.assertEqual(
+            article["content"],
+            payload["content"].strip(),
+        )
         self.assertEqual(article["source_items"], payload["source_items"])
 
     def test_auto_correction_does_not_accept_unrelated_json_errors(self):
