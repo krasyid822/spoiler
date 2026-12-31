@@ -69,6 +69,7 @@ class PublishResultTests(unittest.TestCase):
             self.assertIn(r"baris baru sebagai `\n`", prompt)
             self.assertIn(r'{"content":"Istilah \"lebih baik\" perlu konteks.","source_items":["Orang yang Memiliki \"Bukti\" pada Bidang Tertentu"]}', prompt)
             self.assertIn("jangan menghapus backslash sebelum tanda kutip di dalam nilai", prompt)
+            self.assertIn("seluruh teks di antaranya adalah satu unit/topik", prompt)
 
     def test_duplicate_prompt_requires_interactive_resolution(self):
         guidance = generate_ai_blog_prompt.duplicate_guidance(
@@ -82,6 +83,64 @@ class PublishResultTests(unittest.TestCase):
         article = validate(valid_payload(), "- ide pertama\n- ide kedua\n")
         self.assertEqual(article["categories"], ["analisis"])
         self.assertIn("## Sumber", publisher.render_post(article, "2026-01-01"))
+
+    def test_start_and_end_markers_group_readme_content_as_one_topic(self):
+        readme = (
+            "- catatan terpisah\n"
+            "- ===START===\n"
+            "Topik utama.\n"
+            "1. Subbagian pertama\n"
+            "- Rincian di dalam topik\n"
+            "===END===\n"
+            "- topik berikutnya\n"
+        )
+        topic = "Topik utama.\n1. Subbagian pertama\n- Rincian di dalam topik"
+        payload = valid_payload()
+        payload["source_items"] = [topic]
+
+        article = validate(payload, readme)
+
+        self.assertEqual(publisher.readme_items(readme), ["catatan terpisah", topic, "topik berikutnya"])
+        self.assertEqual(
+            publisher.remove_processed_items(readme, article["source_items"]),
+            "- catatan terpisah\n- topik berikutnya\n",
+        )
+
+    def test_corrects_legacy_source_items_for_a_complete_marked_topic(self):
+        readme = (
+            "- catatan terpisah\n"
+            "- ===START===\n"
+            "Topik utama.\n"
+            "1. Subbagian pertama\n"
+            "- Rincian di dalam topik\n"
+            "===END===\n"
+        )
+        topic = "Topik utama.\n1. Subbagian pertama\n- Rincian di dalam topik"
+        payload = valid_payload()
+        payload["source_items"] = [
+            "catatan terpisah",
+            "=START=",
+            "Subbagian pertama",
+            "Rincian di dalam topik",
+        ]
+
+        article = validate(payload, readme)
+
+        self.assertEqual(article["source_items"], ["catatan terpisah", topic])
+
+    def test_does_not_expand_a_partial_legacy_selection_to_a_full_topic(self):
+        readme = (
+            "- ===START===\n"
+            "Topik utama.\n"
+            "1. Subbagian pertama\n"
+            "- Rincian di dalam topik\n"
+            "===END===\n"
+        )
+        payload = valid_payload()
+        payload["source_items"] = ["Subbagian pertama"]
+
+        with self.assertRaisesRegex(publisher.ValidationError, "source unit"):
+            validate(payload, readme)
 
     def test_rejects_short_article(self):
         payload = valid_payload()
@@ -186,6 +245,33 @@ class PublishResultTests(unittest.TestCase):
         payload = valid_payload()
         result = publisher.issue_result(json.dumps(payload, ensure_ascii=False))
         self.assertEqual(result["title"], payload["title"])
+
+    def test_auto_escapes_unescaped_quotes_inside_json_strings(self):
+        payload = valid_payload()
+        payload["content"] = payload["content"].replace(
+            "Pembuka artikel",
+            'Pembuka "artikel"',
+        )
+        payload["source_items"] = ['Orang yang Memiliki "Bukti" pada Bidang Tertentu']
+        malformed = json.dumps(payload, ensure_ascii=False)
+        malformed = malformed.replace(r'\"artikel\"', '"artikel"')
+        malformed = malformed.replace(r'\"Bukti\"', '"Bukti"')
+
+        result = publisher.issue_result(malformed)
+        article = validate(
+            result,
+            '- Orang yang Memiliki "Bukti" pada Bidang Tertentu\n',
+        )
+
+        self.assertEqual(article["content"], payload["content"].strip())
+        self.assertEqual(article["source_items"], payload["source_items"])
+
+    def test_auto_correction_does_not_accept_unrelated_json_errors(self):
+        with self.assertRaisesRegex(
+            publisher.ValidationError,
+            "JSON|fields",
+        ):
+            publisher.issue_result('{"title":"missing comma" "description":"still malformed"}')
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ REQUIRED_FIELDS = {"title", "description", "categories", "tags", "content", "sou
 CATEGORY_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SECTION_PATTERN = re.compile(r"(?ms)^### Hasil AI \(JSON\)\s*\n(.*?)(?=^### |\Z)")
 LIST_ITEM_PATTERN = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*?)\s*$")
+START_MARKER = "===START==="
+END_MARKER = "===END==="
 
 
 class ValidationError(ValueError):
@@ -28,11 +30,101 @@ def word_count(text):
 
 
 def readme_items(readme):
-    return [
-        match.group(1).strip()
-        for line in readme.splitlines()
-        if (match := LIST_ITEM_PATTERN.match(line)) and match.group(1).strip()
-    ]
+    return [item for item, _, _ in readme_item_records(readme)]
+
+
+def readme_line_value(line):
+    match = LIST_ITEM_PATTERN.match(line.rstrip("\r\n"))
+    return match.group(1).strip() if match else line.strip()
+
+
+def readme_item_records(readme):
+    lines = readme.splitlines(keepends=True)
+    records = []
+    index = 0
+
+    while index < len(lines):
+        line = lines[index].rstrip("\r\n")
+        match = LIST_ITEM_PATTERN.match(line)
+        item = readme_line_value(line)
+
+        if item == END_MARKER:
+            raise ValidationError(f"Found {END_MARKER} without a matching {START_MARKER}.")
+        if item == START_MARKER:
+            end_index = next(
+                (
+                    candidate
+                    for candidate in range(index + 1, len(lines))
+                    if readme_line_value(lines[candidate]) == END_MARKER
+                ),
+                None,
+            )
+            if end_index is None:
+                raise ValidationError(f"Found {START_MARKER} without a matching {END_MARKER}.")
+            block = "".join(lines[index + 1 : end_index]).strip()
+            if not block:
+                raise ValidationError(f"The topic between {START_MARKER} and {END_MARKER} is empty.")
+            records.append((block, index, end_index + 1))
+            index = end_index + 1
+            continue
+        if not match or not item:
+            index += 1
+            continue
+
+        records.append((item, index, index + 1))
+        index += 1
+
+    return records
+
+
+def correct_legacy_grouped_source_items(selected_items, readme):
+    pending = set(readme_items(readme))
+    selected = set(selected_items)
+    candidates = []
+    lines = readme.splitlines(keepends=True)
+
+    for item, start, end in readme_item_records(readme):
+        if end - start == 1:
+            continue
+        internal_items = {
+            match.group(1).strip()
+            for line in lines[start + 1 : end - 1]
+            if (match := LIST_ITEM_PATTERN.match(line.rstrip("\r\n")))
+        }
+        if (
+            internal_items
+            and not internal_items.intersection(pending)
+            and internal_items.issubset(selected)
+        ):
+            candidates.append((item, internal_items))
+
+    occurrences = Counter(
+        internal_item
+        for _, internal_items in candidates
+        for internal_item in internal_items
+    )
+    mappings = {
+        internal_item: item
+        for item, internal_items in candidates
+        for internal_item in internal_items
+        if occurrences[internal_item] == 1
+    }
+    if not mappings:
+        return selected_items, False
+
+    corrected = []
+    added_topics = set()
+    for item in selected_items:
+        topic = mappings.get(item)
+        if topic:
+            if topic not in added_topics:
+                corrected.append(topic)
+                added_topics.add(topic)
+        elif item not in pending and item in {"=START=", "=END="}:
+            continue
+        else:
+            corrected.append(item)
+    return corrected, True
 
 
 def published_source_items(posts_path=POSTS_PATH):
@@ -85,6 +177,45 @@ def find_duplicate_items(readme, posts_path=POSTS_PATH):
     ]
 
 
+def escape_unescaped_quotes(text):
+    repaired = []
+    in_string = False
+    changed = False
+    index = 0
+
+    while index < len(text):
+        char = text[index]
+        if not in_string:
+            repaired.append(char)
+            if char == '"':
+                in_string = True
+            index += 1
+            continue
+
+        if char == "\\":
+            repaired.append(text[index : index + 2])
+            index += 2
+            continue
+
+        if char == '"':
+            lookahead = index + 1
+            while lookahead < len(text) and text[lookahead].isspace():
+                lookahead += 1
+            if lookahead == len(text) or text[lookahead] in ",}]:":  # probable string terminator
+                in_string = False
+                repaired.append(char)
+            else:
+                repaired.append(r"\"")
+                changed = True
+            index += 1
+            continue
+
+        repaired.append(char)
+        index += 1
+
+    return "".join(repaired), changed
+
+
 def issue_result(issue_body):
     match = SECTION_PATTERN.search(issue_body)
     result = match.group(1).strip() if match else issue_body.strip()
@@ -93,7 +224,22 @@ def issue_result(issue_body):
         result = fenced.group(1).strip()
     try:
         return json.loads(result, object_pairs_hook=reject_duplicate_keys)
-    except (json.JSONDecodeError, ValidationError) as error:
+    except json.JSONDecodeError as error:
+        repaired, changed = escape_unescaped_quotes(result)
+        if not changed:
+            raise ValidationError(
+                f"Result must be valid JSON with no duplicate keys: {error}"
+            ) from error
+        try:
+            payload = json.loads(repaired, object_pairs_hook=reject_duplicate_keys)
+        except (json.JSONDecodeError, ValidationError) as repair_error:
+            raise ValidationError(
+                "Result must be valid JSON with no duplicate keys; "
+                f"automatic quote correction failed: {repair_error}"
+            ) from error
+        print("Automatically escaped unescaped double quotes in JSON strings.")
+        return payload
+    except ValidationError as error:
         raise ValidationError(f"Result must be valid JSON with no duplicate keys: {error}") from error
 
 
@@ -192,8 +338,16 @@ def validate_payload(payload, readme, posts_path=POSTS_PATH):
     selected_items = payload["source_items"]
     if not isinstance(selected_items, list) or not selected_items:
         raise ValidationError("'source_items' must contain at least one README list item.")
+    if any(not isinstance(item, str) for item in selected_items):
+        raise ValidationError("Every 'source_items' value must exactly match a current README source unit.")
+    selected_items, source_items_corrected = correct_legacy_grouped_source_items(
+        selected_items,
+        readme,
+    )
+    if source_items_corrected:
+        print("Automatically grouped legacy source_items between START/END markers.")
     if any(not isinstance(item, str) or item not in pending_items for item in selected_items):
-        raise ValidationError("Every 'source_items' value must exactly match a current README list item.")
+        raise ValidationError("Every 'source_items' value must exactly match a current README source unit.")
     if len(set(selected_items)) != len(selected_items):
         raise ValidationError("'source_items' must not contain duplicates.")
 
@@ -279,17 +433,17 @@ def slugify(title):
 
 def remove_processed_items(readme, processed_items):
     processed = set(processed_items)
-    retained = []
     removed = set()
-    for line in readme.splitlines(keepends=True):
-        match = LIST_ITEM_PATTERN.match(line.rstrip("\r\n"))
-        if match and match.group(1).strip() in processed:
-            removed.add(match.group(1).strip())
-            continue
-        retained.append(line)
+    lines = readme.splitlines(keepends=True)
+    remove_lines = [False] * len(lines)
+    for item, start, end in readme_item_records(readme):
+        if item in processed:
+            removed.add(item)
+            for index in range(start, end):
+                remove_lines[index] = True
     if removed != processed:
         raise ValidationError("Could not safely match every processed item in README.md.")
-    return "".join(retained)
+    return "".join(line for index, line in enumerate(lines) if not remove_lines[index])
 
 
 def main():
